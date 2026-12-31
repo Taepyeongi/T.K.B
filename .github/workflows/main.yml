@@ -72,29 +72,190 @@ jobs:
 
       - name: Build Hunspell JNI
         run: |
+```yaml
+name: Build TKB v2.1 APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+      - master
+
+jobs:
+  build:
+    name: Build Android APK
+    runs-on: ubuntu-latest
+
+    steps:
+      # 1. TKB 프로젝트 다운로드
+      - name: Checkout TKB
+        uses: actions/checkout@v4
+        with:
+          path: T.K.B
+
+      # 2. 한국어 Hunspell 사전 다운로드
+      - name: Checkout Korean Dictionary
+        uses: actions/checkout@v4
+        with:
+          repository: spellcheck-ko/hunspell-dict-ko
+          path: third_party/hunspell-dict-ko
+
+      # 3. Hunspell 엔진 다운로드
+      - name: Checkout Hunspell
+        uses: actions/checkout@v4
+        with:
+          repository: hunspell/hunspell
+          path: third_party/hunspell
+
+      # 4. 작업 폴더 설정
+      - name: Set workspace
+        run: |
+          echo "GITHUB_WORKSPACE=$GITHUB_WORKSPACE" >> $GITHUB_ENV
+          echo "PROJECT_DIR=$GITHUB_WORKSPACE/T.K.B" >> $GITHUB_ENV
+
+      # 5. Java 17 설정
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      # 6. Android SDK 설정
+      - name: Set up Android SDK
+        run: |
+          echo "ANDROID_HOME=/usr/local/lib/android/sdk" >> $GITHUB_ENV
+          echo "ANDROID_SDK_ROOT=/usr/local/lib/android/sdk" >> $GITHUB_ENV
+          echo "/usr/local/lib/android/sdk/platform-tools" >> $GITHUB_PATH
+
+      # 7. Android 빌드 도구 설치
+      - name: Install build tools
+        run: |
+          SDK_ROOT="/usr/local/lib/android/sdk"
+
+          SDKMANAGER=$(find "$SDK_ROOT" \
+            -type f -name sdkmanager -print -quit)
+
+          if [ -z "$SDKMANAGER" ]; then
+            echo "sdkmanager not found"
+            exit 1
+          fi
+
+          export ANDROID_HOME="$SDK_ROOT"
+          export ANDROID_SDK_ROOT="$SDK_ROOT"
+          export PATH="$(dirname "$SDKMANAGER"):$SDK_ROOT/platform-tools:$PATH"
+
+          yes | "$SDKMANAGER" --licenses || true
+
+          "$SDKMANAGER" \
+            "platform-tools" \
+            "platforms;android-35" \
+            "build-tools;35.0.0" \
+            "ndk;27.2.12479018" \
+            "cmake;3.22.1"
+
+      # 8. Ninja 설치
+      - name: Install Ninja
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build make
+
+      # 9. 한국어 사전 파일 준비
+      - name: Prepare Korean Dictionary
+        working-directory: ${{ github.workspace }}
+        run: |
+          AFF=$(find third_party/hunspell-dict-ko \
+            -type f -iname "*.aff" | head -n 1)
+
+          DIC=$(find third_party/hunspell-dict-ko \
+            -type f -iname "*.dic" | head -n 1)
+
+          if [ -z "$AFF" ] || [ -z "$DIC" ]; then
+            echo "Korean dictionary files not found"
+            exit 1
+          fi
+
+          mkdir -p T.K.B/app/src/main/assets/hunspell
+
+          cp "$AFF" T.K.B/app/src/main/assets/hunspell/ko.aff
+          cp "$DIC" T.K.B/app/src/main/assets/hunspell/ko.dic
+
+          LICENSE=$(find third_party/hunspell-dict-ko \
+            -type f \( -iname "license*" -o -iname "copying*" \) \
+            | head -n 1)
+
+          if [ -n "$LICENSE" ]; then
+            cp "$LICENSE" T.K.B/app/src/main/assets/hunspell/LICENSE
+          fi
+
+      # 10. Hunspell JNI 네이티브 빌드
+      - name: Build Hunspell JNI
+        working-directory: ${{ github.workspace }}/T.K.B
+        run: |
+          export ANDROID_HOME="/usr/local/lib/android/sdk"
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018"
+
           for ABI in arm64-v8a armeabi-v7a; do
+
             cmake -S native/hunspell-jni -B "build/$ABI" -G Ninja \
               -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
               -DANDROID_ABI="$ABI" \
               -DANDROID_PLATFORM=android-26 \
               -DHUNSPELL_SRC="$GITHUB_WORKSPACE/third_party/hunspell"
+
             cmake --build "build/$ABI" --target tkbhunspell
+
             mkdir -p "app/src/main/jniLibs/$ABI"
-            cp "build/$ABI/libtkbhunspell.so" "app/src/main/jniLibs/$ABI/"
+
+            cp "build/$ABI/libtkbhunspell.so" \
+              "app/src/main/jniLibs/$ABI/"
+
           done
 
+      # 11. Gradle 설정
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
 
+      # 12. Android APK 빌드
       - name: Build APK
-        run: gradle assembleDebug
+        working-directory: T.K.B
+        run: |
+          gradle assembleDebug
 
+      # 13. APK 자동 검색 및 준비
+      - name: Find and prepare APK
+        working-directory: ${{ github.workspace }}/T.K.B
+        run: |
+          mkdir -p artifacts
+
+          APK=$(find app/build/outputs/apk \
+            -type f -name "*.apk" 2>/dev/null | head -n 1)
+
+          if [ -z "$APK" ]; then
+            APK=$(find . -type f -name "*.apk" \
+              ! -path "./artifacts/*" | head -n 1)
+          fi
+
+          if [ -z "$APK" ]; then
+            echo "ERROR: APK file not found"
+            find . -type d -name outputs
+            exit 1
+          fi
+
+          echo "APK found: $APK"
+
+          cp "$APK" artifacts/TKB-v2.1.apk
+
+          ls -lh artifacts/TKB-v2.1.apk
+
+      # 14. APK 업로드
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: TKB-v2.1-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: T.K.B/artifacts/TKB-v2.1.apk
           if-no-files-found: error
+          retention-days: 7
+```
