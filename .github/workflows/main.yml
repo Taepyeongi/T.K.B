@@ -38,7 +38,7 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      # 5. Android SDK 환경 설정
+      # 5. Android SDK 설정
       - name: Set up Android SDK
         run: |
           echo "ANDROID_HOME=/usr/local/lib/android/sdk" >> "$GITHUB_ENV"
@@ -50,7 +50,8 @@ jobs:
         run: |
           SDK_ROOT="/usr/local/lib/android/sdk"
 
-          SDKMANAGER=$(find "$SDK_ROOT" -type f -name sdkmanager -print -quit)
+          SDKMANAGER=$(find "$SDK_ROOT" \
+            -type f -name sdkmanager -print -quit)
 
           if [ -z "$SDKMANAGER" ]; then
             echo "ERROR: sdkmanager not found"
@@ -70,39 +71,50 @@ jobs:
             "ndk;27.2.12479018" \
             "cmake;3.22.1"
 
-      # 7. Ninja 설치
-      - name: Install Ninja
+      # 7. 필요한 빌드 도구 설치
+      - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y ninja-build make
+          sudo apt-get install -y \
+            ninja-build \
+            make \
+            python3 \
+            python3-yaml
 
-      # 8. 한국어 사전 준비
+      # 8. 한국어 Hunspell 사전 생성
       - name: Prepare Korean Dictionary
         working-directory: ${{ github.workspace }}
         run: |
-          AFF=$(find third_party/hunspell-dict-ko \
-            -type f -iname "*.aff" | head -n 1)
+          cd third_party/hunspell-dict-ko
 
-          DIC=$(find third_party/hunspell-dict-ko \
-            -type f -iname "*.dic" | head -n 1)
+          echo "Generating Korean dictionary..."
 
-          if [ -z "$AFF" ] || [ -z "$DIC" ]; then
-            echo "ERROR: Korean dictionary files not found"
+          make
+
+          if [ ! -s ko.aff ] || [ ! -s ko.dic ]; then
+            echo "ERROR: Korean dictionary generation failed"
+            echo "Directory contents:"
+            ls -lah
             exit 1
           fi
 
+          echo "Dictionary files generated:"
+          ls -lh ko.aff ko.dic
+
+          cd "$GITHUB_WORKSPACE"
+
           mkdir -p T.K.B/app/src/main/assets/hunspell
 
-          cp "$AFF" T.K.B/app/src/main/assets/hunspell/ko.aff
-          cp "$DIC" T.K.B/app/src/main/assets/hunspell/ko.dic
+          cp third_party/hunspell-dict-ko/ko.aff \
+            T.K.B/app/src/main/assets/hunspell/ko.aff
 
-          LICENSE=$(find third_party/hunspell-dict-ko \
-            -type f \( -iname "license*" -o -iname "copying*" \) \
-            | head -n 1)
+          cp third_party/hunspell-dict-ko/ko.dic \
+            T.K.B/app/src/main/assets/hunspell/ko.dic
 
-          if [ -n "$LICENSE" ]; then
-            cp "$LICENSE" T.K.B/app/src/main/assets/hunspell/LICENSE
-          fi
+          cp third_party/hunspell-dict-ko/LICENSE.md \
+            T.K.B/app/src/main/assets/hunspell/LICENSE.md
+
+          echo "Korean dictionary prepared successfully."
 
       # 9. Hunspell JNI 네이티브 빌드
       - name: Build Hunspell JNI
@@ -136,7 +148,7 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      # 11. APK 빌드
+      # 11. Android APK 빌드
       - name: Build APK
         working-directory: ${{ github.workspace }}/T.K.B
         run: |
