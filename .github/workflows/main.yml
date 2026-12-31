@@ -36,6 +36,7 @@ jobs:
           echo "ANDROID_HOME=/usr/local/lib/android/sdk" >> $GITHUB_ENV
           echo "/usr/local/lib/android/sdk/platform-tools" >> $GITHUB_PATH
           yes | /usr/local/lib/android/sdk/cmdline-tools/latest/bin/sdkmanager --licenses || true
+          
       - name: Install build tools
         run: |
           SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
@@ -96,3 +97,4 @@ jobs:
         with:
           name: TKB-v2.1-apk
           path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
